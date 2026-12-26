@@ -20,7 +20,7 @@ const adminLoginAttempts = new Map();
 const ORDER_STATUSES = ["received", "confirmed", "shipped", "delivered", "cancelled"];
 const PAYMENT_METHODS = ["upi_qr_confirmation", "cash_on_delivery", "bank_transfer"];
 const INQUIRY_TOPICS = ["Product advice", "Order support", "Returns and refunds", "Other"];
-const GEMINI_MODEL_FALLBACK_ORDER = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
+const GEMINI_MODEL_FALLBACK_ORDER = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
 const products = [
   { id: "oud-wood", brand: "Chanel", name: "Coco Noir Eau de Parfum", note: "A luminous amber fragrance with a softly sensual finish.", price: 22750, regular: 26500, rating: 4.9, reviews: 124, category: "amber", image: "hero-amber.jpg", stock: true },
   { id: "bleu-de-chanel", brand: "Chanel", name: "Bleu de Chanel Eau de Parfum", note: "A confident aromatic wood with a fresh, polished edge.", price: 22900, regular: 25500, rating: 4.8, reviews: 86, category: "oud", image: "hero-noir.jpg", stock: true, hasVariants: true, variants: [{ id: "bleu-de-chanel-50", label: "50ml", price: 16900, regular: 19500, stock: true }, { id: "bleu-de-chanel", label: "100ml", price: 22900, regular: 25500, stock: true }] },

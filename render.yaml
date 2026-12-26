@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: sillage-storefront
+    runtime: node
+    plan: free
+    region: singapore
+    rootDir: cloud.com
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /
+    autoDeployTrigger: commit

@@ -11,12 +11,15 @@ const PORT = process.env.PORT || 10000;
 const ORDER_FILE = path.join(__dirname, "orders.json");
 const ACCOUNT_FILE = path.join(__dirname, "accounts.json");
 const NEWSLETTER_FILE = path.join(__dirname, "newsletter.json");
+const INQUIRY_FILE = path.join(__dirname, "inquiries.json");
 const SESSION_TTL_SECONDS = 12 * 60 * 60;
 const scrypt = promisify(deriveKey);
 const sessions = new Map();
 const adminSessions = new Map();
 const adminLoginAttempts = new Map();
 const ORDER_STATUSES = ["received", "confirmed", "shipped", "delivered", "cancelled"];
+const PAYMENT_METHODS = ["upi_qr_confirmation", "cash_on_delivery", "bank_transfer"];
+const INQUIRY_TOPICS = ["Product advice", "Order support", "Returns and refunds", "Other"];
 const products = [
   { id: "oud-wood", brand: "Chanel", name: "Coco Noir Eau de Parfum", note: "A luminous amber fragrance with a softly sensual finish.", price: 22750, regular: 26500, rating: 4.9, reviews: 124, category: "amber", image: "hero-amber.jpg", stock: true },
   { id: "bleu-de-chanel", brand: "Chanel", name: "Bleu de Chanel Eau de Parfum", note: "A confident aromatic wood with a fresh, polished edge.", price: 22900, regular: 25500, rating: 4.8, reviews: 86, category: "oud", image: "hero-noir.jpg", stock: true, hasVariants: true, variants: [{ id: "bleu-de-chanel-50", label: "50ml", price: 16900, regular: 19500, stock: true }, { id: "bleu-de-chanel", label: "100ml", price: 22900, regular: 25500, stock: true }] },
@@ -60,6 +63,26 @@ async function saveNewsletterEmail(email) {
   };
   const pendingWrite = newsletterWriteQueue.then(write, write);
   newsletterWriteQueue = pendingWrite.catch(() => {});
+  return pendingWrite;
+}
+
+let inquiryWriteQueue = Promise.resolve();
+async function saveInquiry(inquiry) {
+  const write = async () => {
+    let inquiries = [];
+    try {
+      inquiries = JSON.parse(await fs.readFile(INQUIRY_FILE, "utf8"));
+      if (!Array.isArray(inquiries)) throw new Error("Inquiry data file must contain an array.");
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    inquiries.push(inquiry);
+    const temporaryFile = `${INQUIRY_FILE}.${process.pid}.tmp`;
+    await fs.writeFile(temporaryFile, JSON.stringify(inquiries, null, 2), { mode: 0o600 });
+    await fs.rename(temporaryFile, INQUIRY_FILE);
+  };
+  const pendingWrite = inquiryWriteQueue.then(write, write);
+  inquiryWriteQueue = pendingWrite.catch(() => {});
   return pendingWrite;
 }
 
@@ -172,12 +195,14 @@ function validateOrder(body) {
   const postalCode = typeof customer.postalCode === "string" ? customer.postalCode.trim() : "";
   const state = typeof customer.state === "string" ? customer.state.trim() : "";
   const address = typeof customer.address === "string" ? customer.address.trim() : "";
+  const paymentMethod = typeof body.paymentMethod === "string" ? body.paymentMethod : "";
   if (name.length < 2 || name.length > 100) return { error: "Enter a valid full name." };
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return { error: "Enter a valid email address." };
   if (!/^\+?[0-9 ()-]{10,16}$/.test(phone)) return { error: "Enter a valid phone number." };
   if (!/^[0-9]{6}$/.test(postalCode)) return { error: "Enter a valid six-digit PIN code." };
   if (!state || state.length > 80) return { error: "Choose a valid state." };
   if (address.length < 8 || address.length > 500) return { error: "Enter a complete delivery address." };
+  if (!PAYMENT_METHODS.includes(paymentMethod)) return { error: "Choose a valid payment method." };
   if (!Array.isArray(items) || items.length < 1 || items.length > 20) {
     return { error: "Your bag must contain between 1 and 20 items." };
   }
@@ -200,9 +225,89 @@ function validateOrder(body) {
     order: {
       customer: { name, email, phone, postalCode, state, address },
       items: orderItems,
+      paymentMethod,
       total: orderItems.reduce((sum, item) => sum + item.lineTotal, 0)
     }
   };
+}
+
+function validateInquiry(body) {
+  const name = typeof body?.name === "string" ? body.name.trim() : "";
+  const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+  const phone = typeof body?.phone === "string" ? body.phone.trim() : "";
+  const topic = typeof body?.topic === "string" ? body.topic : "";
+  const message = typeof body?.message === "string" ? body.message.trim() : "";
+  if (name.length < 2 || name.length > 100) return { error: "Enter a name between 2 and 100 characters." };
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return { error: "Enter a valid email address." };
+  if (phone && !/^\+?[0-9 ()-]{10,16}$/.test(phone)) return { error: "Enter a valid phone number or leave it blank." };
+  if (!INQUIRY_TOPICS.includes(topic)) return { error: "Choose an inquiry topic." };
+  if (message.length < 10 || message.length > 2000) return { error: "Write a message between 10 and 2,000 characters." };
+  return { inquiry: { inquiryId: `SIL-Q-${randomUUID().slice(0, 8).toUpperCase()}`, createdAt: new Date().toISOString(), name, email, phone, topic, message } };
+}
+
+function localAssistantReply(message) {
+  const normalized = message.toLowerCase();
+  const budgetMatch = normalized.match(/(?:under|below|less than|up to|upto|within|budget(?:\s+of)?|maximum|max|₹|rs\.?|inr)\s*(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d+)?)\s*(k)?\b/i);
+  const budget = budgetMatch ? Number(budgetMatch[1].replace(/,/g, "")) * (budgetMatch[2] ? 1000 : 1) : null;
+  const noteRules = [
+    { words: /\b(oud|agarwood)\b/i, tags: ["oud"] },
+    { words: /\b(vanilla|sweet|gourmand)\b/i, tags: ["vanilla", "sweet"] },
+    { words: /\b(amber|warm|sensual)\b/i, tags: ["amber", "warm"] },
+    { words: /\b(floral|flower|rose)\b/i, tags: ["floral", "rose"] },
+    { words: /\b(woody|wood|sandalwood)\b/i, tags: ["woody", "sandalwood"] },
+    { words: /\b(fresh|citrus|clean)\b/i, tags: ["fresh", "clean"] },
+    { words: /\b(spicy|cardamom)\b/i, tags: ["spicy", "cardamom"] },
+    { words: /\b(leather|musk)\b/i, tags: ["leather", "musk"] }
+  ];
+  const occasionRules = [
+    { words: /\b(office|work|professional)\b/i, tags: ["office", "clean", "fresh"] },
+    { words: /\b(date|evening|night|romantic)\b/i, tags: ["date", "evening", "warm"] },
+    { words: /\b(gift|birthday|present|partner)\b/i, tags: ["gift", "discovery"] },
+    { words: /\b(travel|holiday|vacation)\b/i, tags: ["travel", "discovery"] },
+    { words: /\b(everyday|daily|daytime)\b/i, tags: ["daily", "clean"] },
+    { words: /\bsummer\b/i, tags: ["summer", "fresh", "clean"] },
+    { words: /\bwinter\b/i, tags: ["winter", "warm", "amber", "woody"] }
+  ];
+  const interests = [...noteRules, ...occasionRules].filter(rule => rule.words.test(normalized));
+  const stock = products.filter(product => !product.hidden && product.stock);
+  const inBudget = budget === null ? stock : stock.filter(product => product.price <= budget);
+  if (budget !== null && !inBudget.length) {
+    const lowest = stock.slice().sort((a, b) => a.price - b.price)[0];
+    return `I couldn't find an in-stock fragrance within ${formatInr(budget)}. The most affordable option in our current catalogue is ${lowest.name} by ${lowest.brand} at ${formatInr(lowest.price)}. Would you like suggestions around that price?`;
+  }
+  if (!interests.length && !budget) {
+    return "I can help with notes, occasions, and price. Tell me if you prefer woody, floral, fresh, or warm scents, where you plan to wear it, and your budget in Rs.";
+  }
+  const tagsById = {
+    "oud-wood": ["amber", "warm", "sensual", "date", "evening", "winter"],
+    "bleu-de-chanel": ["woody", "aromatic", "fresh", "clean", "office", "daily", "summer"],
+    "versace-eros": ["oud", "amber", "warm", "bold", "date", "evening", "winter"],
+    "le-labo-santal": ["woody", "sandalwood", "spicy", "cardamom", "leather", "date", "evening"],
+    "chanel-no5": ["floral", "rose", "elegant", "gift", "evening"],
+    "mancera-discovery": ["discovery", "gift", "travel"],
+    "prada-edp": ["woody", "clean", "office", "daily", "fresh"],
+    "travel-gift-set": ["discovery", "gift", "travel"],
+    "travel-discovery-mini": ["discovery", "gift", "travel", "daily", "summer"]
+  };
+  const ranked = inBudget.map(product => {
+    const tags = tagsById[product.id] || [];
+    const score = interests.reduce((total, rule) => total + (rule.tags.some(tag => tags.includes(tag)) ? 3 : 0), 0);
+    return { product, score, tags };
+  }).sort((a, b) => b.score - a.score || b.product.rating - a.product.rating || a.product.price - b.product.price);
+  const suggestions = ranked.slice(0, 3);
+  const intro = interests.length
+    ? "Based on the notes and occasion you mentioned, these in-stock picks from our catalogue are a good place to start:"
+    : `Here are a few in-stock options${budget ? ` within ${formatInr(budget)}` : ""} from our catalogue:`;
+  const items = suggestions.map(({ product, tags }) => {
+    const matchedTags = interests.flatMap(rule => rule.tags).filter(tag => tags.includes(tag));
+    const reason = matchedTags.length ? `A ${[...new Set(matchedTags)].slice(0, 2).join(" and ")} match` : product.note;
+    return `${product.brand} ${product.name} — ${formatInr(product.price)}. ${reason}.`;
+  });
+  return `${intro}\n\n${items.join("\n")}\n\nPrices and availability are from the current store catalogue.`;
+}
+
+function formatInr(value) {
+  return `Rs. ${Number(value).toLocaleString("en-IN")}`;
 }
 
 let writeQueue = Promise.resolve();
@@ -291,6 +396,26 @@ const server = http.createServer(async (request, response) => {
       return sendJson(response, 500, { error: "The admin portal could not be loaded." });
     }
   }
+  const productPageMatch = pathname.match(/^\/products\/([a-z0-9-]+)$/);
+  if (request.method === "GET" && (pathname === "/shop" || productPageMatch)) {
+    if (productPageMatch && !products.some(product => product.id === productPageMatch[1] && !product.hidden)) {
+      return sendJson(response, 404, { error: "Fragrance not found." });
+    }
+    const file = pathname === "/shop" ? "shop.html" : "product.html";
+    try {
+      const page = await fs.readFile(path.join(__dirname, file));
+      response.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin"
+      });
+      return response.end(page);
+    } catch (error) {
+      console.error("Could not read the storefront page:", error);
+      return sendJson(response, 500, { error: "The storefront page could not be loaded." });
+    }
+  }
   if (pathname.startsWith("/api/admin/")) {
     if (request.method === "POST" && pathname === "/api/admin/login") {
       if (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD.length < 16) {
@@ -346,6 +471,17 @@ const server = http.createServer(async (request, response) => {
         return sendJson(response, 500, { error: "Orders could not be loaded." });
       }
     }
+    if (request.method === "GET" && pathname === "/api/admin/inquiries") {
+      try {
+        const inquiries = JSON.parse(await fs.readFile(INQUIRY_FILE, "utf8"));
+        if (!Array.isArray(inquiries)) throw new Error("Inquiry data file must contain an array.");
+        return sendJson(response, 200, { inquiries: inquiries.slice().reverse() });
+      } catch (error) {
+        if (error.code === "ENOENT") return sendJson(response, 200, { inquiries: [] });
+        console.error("Could not load admin inquiries:", error);
+        return sendJson(response, 500, { error: "Inquiries could not be loaded." });
+      }
+    }
     const orderMatch = pathname.match(/^\/api\/admin\/orders\/(SIL-[A-Z0-9-]+)$/);
     if (request.method === "PATCH" && orderMatch) {
       try {
@@ -365,9 +501,6 @@ const server = http.createServer(async (request, response) => {
     return sendJson(response, 404, { error: "Not found." });
   }
   if (request.method === "POST" && pathname === "/api/assistant") {
-    if (!process.env.OPENAI_API_KEY) {
-      return sendJson(response, 503, { error: "The fragrance assistant is unavailable until OPENAI_API_KEY is configured." });
-    }
     if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")) {
       return sendJson(response, 415, { error: "Content-Type must be application/json." });
     }
@@ -375,35 +508,53 @@ const server = http.createServer(async (request, response) => {
       const body = await readJson(request);
       const message = typeof body?.message === "string" ? body.message.trim() : "";
       if (!message || message.length > 1000) return sendJson(response, 400, { error: "Enter a message of up to 1,000 characters." });
+      const geminiApiKey = (process.env.GEMINI_API_KEY || "").trim();
+      const openAiApiKey = (process.env.OPENAI_API_KEY || "").trim();
+      if (!geminiApiKey && !openAiApiKey) {
+        return sendJson(response, 200, { reply: localAssistantReply(message), source: "catalogue" });
+      }
       const catalogue = products.filter(product => !product.hidden).map(({ name, brand, note, category, price }) => ({ name, brand, note, category, price }));
       const history = Array.isArray(body?.history) ? body.history.slice(-8).filter(entry =>
         entry && ["user", "assistant"].includes(entry.role) && typeof entry.content === "string" && entry.content.length <= 1000
       ).map(({ role, content }) => ({ role, content })) : [];
-      const baseUrl = (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, "");
-      const providerResponse = await fetch(`${baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: { "Authorization": `Bearer ${process.env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: process.env.OPENAI_MODEL || "gpt-4o-mini",
-          messages: [
-            { role: "system", content: `You are Sillage's fragrance shopping assistant. Help customers choose from this current catalogue: ${JSON.stringify(catalogue)}. Recommend only listed products, use their listed prices in INR, ask a brief clarifying question when needed, and keep replies concise. Never claim to place orders or access customer accounts.` },
-            ...history,
-            { role: "user", content: message }
-          ],
-          max_tokens: 300
-        }),
-        signal: AbortSignal.timeout(20000)
-      });
-      if (!providerResponse.ok) {
-        console.error("Fragrance assistant provider returned HTTP", providerResponse.status);
-        return sendJson(response, 502, { error: "The fragrance assistant could not respond right now. Please try again shortly." });
+      const provider = geminiApiKey ? "Gemini" : "OpenAI";
+      const apiKey = geminiApiKey || openAiApiKey;
+      const baseUrl = geminiApiKey
+        ? (process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com/v1beta/openai").replace(/\/+$/, "")
+        : (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, "");
+      const model = geminiApiKey
+        ? (process.env.GEMINI_MODEL || "gemini-2.5-flash")
+        : (process.env.OPENAI_MODEL || "gpt-4o-mini");
+      try {
+        const providerResponse = await fetch(`${baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: "system", content: `You are Sillage's fragrance shopping assistant. Help customers choose from this current catalogue: ${JSON.stringify(catalogue)}. Recommend only listed products, use their listed prices in INR, ask a brief clarifying question when needed, and keep replies concise. Never claim to place orders or access customer accounts.` },
+              ...history,
+              { role: "user", content: message }
+            ],
+            max_tokens: 300
+          }),
+          signal: AbortSignal.timeout(20000)
+        });
+        if (!providerResponse.ok) {
+          console.warn(`${provider} assistant returned HTTP ${providerResponse.status}; using catalogue fallback.`);
+          return sendJson(response, 200, { reply: localAssistantReply(message), source: "catalogue_fallback" });
+        }
+        const result = await providerResponse.json();
+        const reply = result.choices?.[0]?.message?.content;
+        if (typeof reply !== "string" || !reply.trim()) {
+          console.warn(`${provider} assistant returned no usable reply; using catalogue fallback.`);
+          return sendJson(response, 200, { reply: localAssistantReply(message), source: "catalogue_fallback" });
+        }
+        return sendJson(response, 200, { reply: reply.trim(), source: geminiApiKey ? "gemini" : "openai" });
+      } catch (error) {
+        console.error(`${provider} assistant request failed; using catalogue fallback:`, error.name || "Error");
+        return sendJson(response, 200, { reply: localAssistantReply(message), source: "catalogue_fallback" });
       }
-      const result = await providerResponse.json();
-      const reply = result.choices?.[0]?.message?.content;
-      if (typeof reply !== "string" || !reply.trim()) {
-        return sendJson(response, 502, { error: "The fragrance assistant returned an empty reply. Please try again." });
-      }
-      return sendJson(response, 200, { reply: reply.trim() });
     } catch (error) {
       console.error("Could not process fragrance assistant request:", error);
       return sendJson(response, error.status || 502, { error: error.status ? error.message : "The fragrance assistant could not respond right now. Please try again shortly." });
@@ -427,6 +578,21 @@ const server = http.createServer(async (request, response) => {
     } catch (error) {
       console.error("Could not save newsletter subscription:", error);
       return sendJson(response, error.status || 500, { error: error.status ? error.message : "Newsletter sign-up could not be completed. Please try again." });
+    }
+  }
+  if (request.method === "POST" && pathname === "/api/inquiries") {
+    if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")) {
+      return sendJson(response, 415, { error: "Content-Type must be application/json." });
+    }
+    try {
+      const body = await readJson(request);
+      const result = validateInquiry(body);
+      if (result.error) return sendJson(response, 400, { error: result.error });
+      await saveInquiry(result.inquiry);
+      return sendJson(response, 201, { inquiryId: result.inquiry.inquiryId });
+    } catch (error) {
+      console.error("Could not save customer inquiry:", error);
+      return sendJson(response, error.status || 500, { error: error.status ? error.message : "Your inquiry could not be saved. Please try again." });
     }
   }
   if (request.method === "POST" && (pathname === "/api/account/register" || pathname === "/api/account/login")) {
@@ -485,7 +651,7 @@ const server = http.createServer(async (request, response) => {
       if (result.error) return sendJson(response, 400, { error: result.error });
       const order = { orderId: `SIL-${randomUUID().slice(0, 8).toUpperCase()}`, createdAt: new Date().toISOString(), ...result.order };
       await saveOrder(order);
-      return sendJson(response, 201, { orderId: order.orderId, total: order.total });
+      return sendJson(response, 201, { orderId: order.orderId, total: order.total, paymentMethod: order.paymentMethod });
     } catch (error) {
       console.error("Could not place order:", error);
       return sendJson(response, error.status || 500, { error: error.status ? error.message : "The order could not be saved. Please try again." });

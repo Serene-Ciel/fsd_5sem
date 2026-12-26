@@ -42,7 +42,7 @@
     .metric { padding: 19px; border: 1px solid var(--line); background: var(--panel); }
     .metric span { display: block; color: var(--muted); font-size: 9px; letter-spacing: .12em; text-transform: uppercase; }
     .metric strong { display: block; margin-top: 9px; color: var(--gold); font: 28px var(--serif); }
-    .orders-panel { border: 1px solid var(--line); background: var(--panel); }
+    .orders-panel { margin-bottom: 24px; border: 1px solid var(--line); background: var(--panel); }
     .orders-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 18px; border-bottom: 1px solid var(--line); }
     .orders-head h2 { margin: 0; font: 23px var(--serif); }
     .orders-head input { width: min(290px, 55%); min-height: 38px; }
@@ -96,8 +96,13 @@
         </div>
         <section class="orders-panel" aria-label="Customer orders">
           <div class="orders-head"><h2>Customer orders</h2><input id="orderSearch" type="search" placeholder="Search orders, customers…" aria-label="Search orders"></div>
-          <div class="table-scroll"><table><thead><tr><th>Order</th><th>Customer</th><th>Items</th><th>Total</th><th>Received</th><th>Status</th></tr></thead><tbody id="orderRows"></tbody></table></div>
+          <div class="table-scroll"><table><thead><tr><th>Order</th><th>Customer</th><th>Items</th><th>Payment method</th><th>Total</th><th>Received</th><th>Status</th></tr></thead><tbody id="orderRows"></tbody></table></div>
           <div class="notice" id="notice" role="status" aria-live="polite"></div>
+        </section>
+        <section class="orders-panel" aria-label="Customer inquiries">
+          <div class="orders-head"><h2>Customer inquiries</h2><input id="inquirySearch" type="search" placeholder="Search inquiries…" aria-label="Search inquiries"></div>
+          <div class="table-scroll"><table><thead><tr><th>Reference</th><th>Customer</th><th>Topic</th><th>Message</th><th>Received</th></tr></thead><tbody id="inquiryRows"></tbody></table></div>
+          <div class="notice" id="inquiryNotice" role="status" aria-live="polite"></div>
         </section>
       </section>
     </main>
@@ -107,6 +112,7 @@
     const currency = value => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(value);
     const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character]));
     let orders = [];
+    let inquiries = [];
     async function api(url, options = {}) {
       const response = await fetch(url, { credentials: "same-origin", ...options });
       const result = await response.json();
@@ -125,12 +131,24 @@
         <td>${escapeHtml(order.orderId)}</td>
         <td>${escapeHtml(order.customer.name)}<small>${escapeHtml(order.customer.email)} · ${escapeHtml(order.customer.phone)}<br>${escapeHtml(order.customer.address)}, ${escapeHtml(order.customer.state)} ${escapeHtml(order.customer.postalCode)}</small></td>
         <td>${order.items.map(item => `${escapeHtml(item.name)} × ${Number(item.quantity)}`).join("<br>")}</td>
+        <td>${escapeHtml(({ upi_qr_confirmation: "UPI / QR on Confirmation", cash_on_delivery: "Cash on Delivery", bank_transfer: "Bank Transfer" })[order.paymentMethod] || "Not recorded")}</td>
         <td>${currency(Number(order.total))}</td>
         <td>${escapeHtml(new Date(order.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }))}</td>
         <td><select class="status" data-order-id="${escapeHtml(order.orderId)}" aria-label="Status for ${escapeHtml(order.orderId)}">
           ${["received", "confirmed", "shipped", "delivered", "cancelled"].map(status => `<option value="${status}" ${(order.status || "received") === status ? "selected" : ""}>${status}</option>`).join("")}
         </select></td>
-      </tr>`).join("") : '<tr><td class="empty" colspan="6">No orders match your search.</td></tr>';
+      </tr>`).join("") : '<tr><td class="empty" colspan="7">No orders match your search.</td></tr>';
+    }
+    function renderInquiries() {
+      const query = $("#inquirySearch").value.trim().toLowerCase();
+      const visibleInquiries = inquiries.filter(inquiry => `${inquiry.inquiryId} ${inquiry.name} ${inquiry.email} ${inquiry.topic} ${inquiry.message}`.toLowerCase().includes(query));
+      $("#inquiryRows").innerHTML = visibleInquiries.length ? visibleInquiries.map(inquiry => `<tr>
+        <td>${escapeHtml(inquiry.inquiryId)}</td>
+        <td>${escapeHtml(inquiry.name)}<small>${escapeHtml(inquiry.email)}${inquiry.phone ? `<br>${escapeHtml(inquiry.phone)}` : ""}</small></td>
+        <td>${escapeHtml(inquiry.topic)}</td>
+        <td>${escapeHtml(inquiry.message)}</td>
+        <td>${escapeHtml(new Date(inquiry.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }))}</td>
+      </tr>`).join("") : '<tr><td class="empty" colspan="5">No inquiries match your search.</td></tr>';
     }
     async function loadOrders() {
       const result = await api("/api/admin/orders");
@@ -140,12 +158,17 @@
       $("#orderValue").textContent = currency(orders.filter(order => order.status !== "cancelled").reduce((total, order) => total + Number(order.total || 0), 0));
       renderOrders();
     }
+    async function loadInquiries() {
+      const result = await api("/api/admin/inquiries");
+      inquiries = result.inquiries;
+      renderInquiries();
+    }
     async function showDashboard() {
       const result = await api("/api/admin/session");
       $("#signedInAs").textContent = `Signed in as ${result.admin.email}`;
       $("#loginView").hidden = true;
       $("#dashboard").hidden = false;
-      await loadOrders();
+      await Promise.all([loadOrders(), loadInquiries()]);
     }
     $("#loginForm").addEventListener("submit", async event => {
       event.preventDefault();
@@ -162,6 +185,7 @@
       }
     });
     $("#orderSearch").addEventListener("input", renderOrders);
+    $("#inquirySearch").addEventListener("input", renderInquiries);
     $("#orderRows").addEventListener("change", async event => {
       const select = event.target.closest("[data-order-id]");
       if (!select) return;

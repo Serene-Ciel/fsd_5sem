@@ -6,8 +6,8 @@ const path = require("node:path");
 const { randomUUID, randomBytes, scrypt: deriveKey, timingSafeEqual } = require("node:crypto");
 const { promisify } = require("node:util");
 
-const HOST = "127.0.0.1";
-const PORT = Number(process.env.PORT) || 3000;
+const HOST = "0.0.0.0";
+const PORT = process.env.PORT || 10000;
 const ORDER_FILE = path.join(__dirname, "orders.json");
 const ACCOUNT_FILE = path.join(__dirname, "accounts.json");
 const SESSION_TTL_SECONDS = 12 * 60 * 60;

@@ -20,6 +20,7 @@ const adminLoginAttempts = new Map();
 const ORDER_STATUSES = ["received", "confirmed", "shipped", "delivered", "cancelled"];
 const PAYMENT_METHODS = ["upi_qr_confirmation", "cash_on_delivery", "bank_transfer"];
 const INQUIRY_TOPICS = ["Product advice", "Order support", "Returns and refunds", "Other"];
+const GEMINI_MODEL_FALLBACK_ORDER = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
 const products = [
   { id: "oud-wood", brand: "Chanel", name: "Coco Noir Eau de Parfum", note: "A luminous amber fragrance with a softly sensual finish.", price: 22750, regular: 26500, rating: 4.9, reviews: 124, category: "amber", image: "hero-amber.jpg", stock: true },
   { id: "bleu-de-chanel", brand: "Chanel", name: "Bleu de Chanel Eau de Parfum", note: "A confident aromatic wood with a fresh, polished edge.", price: 22900, regular: 25500, rating: 4.8, reviews: 86, category: "oud", image: "hero-noir.jpg", stock: true, hasVariants: true, variants: [{ id: "bleu-de-chanel-50", label: "50ml", price: 16900, regular: 19500, stock: true }, { id: "bleu-de-chanel", label: "100ml", price: 22900, regular: 25500, stock: true }] },
@@ -310,6 +311,34 @@ function formatInr(value) {
   return `Rs. ${Number(value).toLocaleString("en-IN")}`;
 }
 
+function redactGeminiSecret(value, apiKey) {
+  let text = typeof value === "string" ? value : JSON.stringify(value ?? null);
+  for (const secret of [apiKey, encodeURIComponent(apiKey)]) {
+    if (secret) text = text.split(secret).join("[REDACTED]");
+  }
+  return text;
+}
+
+function redactGeminiUrl(url) {
+  const safeUrl = new URL(url);
+  if (safeUrl.searchParams.has("key")) safeUrl.searchParams.set("key", "[REDACTED]");
+  return safeUrl.toString();
+}
+
+async function readGeminiErrorBody(response, apiKey) {
+  let text;
+  try {
+    text = await response.text();
+  } catch (error) {
+    return redactGeminiSecret({ message: `Could not read Google error response: ${error.name || "Error"}` }, apiKey);
+  }
+  try {
+    return redactGeminiSecret(JSON.parse(text), apiKey);
+  } catch {
+    return redactGeminiSecret({ message: text || "Google returned an empty error response." }, apiKey);
+  }
+}
+
 let writeQueue = Promise.resolve();
 async function saveOrder(order) {
   const write = async () => {
@@ -517,11 +546,6 @@ const server = http.createServer(async (request, response) => {
       const history = Array.isArray(body?.history) ? body.history.slice(-8).filter(entry =>
         entry && ["user", "assistant"].includes(entry.role) && typeof entry.content === "string" && entry.content.length <= 1000
       ).map(({ role, content }) => ({ role, content })) : [];
-      const provider = geminiApiKey ? "Gemini" : "OpenAI";
-      const apiKey = geminiApiKey || openAiApiKey;
-      const model = geminiApiKey
-        ? (process.env.GEMINI_MODEL || "gemini-2.5-flash")
-        : (process.env.OPENAI_MODEL || "gpt-4o-mini");
       const systemPrompt = `You are Sillage's fragrance shopping assistant. Help customers choose from this current catalogue: ${JSON.stringify(catalogue)}. Recommend only listed products, use their listed prices in INR, ask a brief clarifying question when needed, and keep replies concise. Never claim to place orders or access customer accounts.`;
       const geminiContents = [
         ...history.map(({ role, content }) => ({
@@ -530,49 +554,80 @@ const server = http.createServer(async (request, response) => {
         })),
         { role: "user", parts: [{ text: message }] }
       ];
-      const providerUrl = geminiApiKey
-        ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`
-        : `${(process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, "")}/chat/completions`;
-      const providerHeaders = { "Content-Type": "application/json" };
-      if (!geminiApiKey) providerHeaders.Authorization = `Bearer ${apiKey}`;
-      const providerBody = geminiApiKey
-        ? {
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: geminiContents,
-          generationConfig: { maxOutputTokens: 300 }
+      const catalogueFallback = () => sendJson(response, 200, { reply: localAssistantReply(message), source: "catalogue_fallback" });
+      if (geminiApiKey) {
+        for (const model of GEMINI_MODEL_FALLBACK_ORDER) {
+          const providerUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
+          const safeUrl = redactGeminiUrl(providerUrl);
+          try {
+            const providerResponse = await fetch(providerUrl, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                contents: geminiContents,
+                generationConfig: { maxOutputTokens: 300 }
+              }),
+              signal: AbortSignal.timeout(20000)
+            });
+            if (!providerResponse.ok) {
+              const errorDetails = await readGeminiErrorBody(providerResponse, geminiApiKey);
+              console.error(`Gemini request failed HTTP ${providerResponse.status}; URL=${safeUrl}; Google error=${errorDetails}`);
+              if (providerResponse.status === 404) continue;
+              return catalogueFallback();
+            }
+            const result = await providerResponse.json();
+            const reply = result.candidates?.[0]?.content?.parts
+              ?.filter(part => typeof part.text === "string")
+              .map(part => part.text)
+              .join("")
+              .trim();
+            if (typeof reply !== "string" || !reply) {
+              const responseDetails = redactGeminiSecret(result, geminiApiKey);
+              console.error(`Gemini returned no usable reply; URL=${safeUrl}; Google response=${responseDetails}`);
+              return catalogueFallback();
+            }
+            return sendJson(response, 200, { reply, source: "gemini" });
+          } catch (error) {
+            const errorDetails = redactGeminiSecret({ name: error.name || "Error", message: error.message || "Request failed." }, geminiApiKey);
+            console.error(`Gemini request failed; URL=${safeUrl}; error=${errorDetails}`);
+            return catalogueFallback();
+          }
         }
-        : {
-          model,
-          messages: [
-            { role: "system", content: systemPrompt },
-            ...history,
-            { role: "user", content: message }
-          ],
-          max_tokens: 300
-        };
+        return catalogueFallback();
+      }
+
+      const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
+      const baseUrl = (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, "");
       try {
-        const providerResponse = await fetch(providerUrl, {
+        const providerResponse = await fetch(`${baseUrl}/chat/completions`, {
           method: "POST",
-          headers: providerHeaders,
-          body: JSON.stringify(providerBody),
+          headers: { "Authorization": `Bearer ${openAiApiKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: "system", content: systemPrompt },
+              ...history,
+              { role: "user", content: message }
+            ],
+            max_tokens: 300
+          }),
           signal: AbortSignal.timeout(20000)
         });
         if (!providerResponse.ok) {
-          console.warn(`${provider} assistant returned HTTP ${providerResponse.status}; using catalogue fallback.`);
-          return sendJson(response, 200, { reply: localAssistantReply(message), source: "catalogue_fallback" });
+          console.warn(`OpenAI assistant returned HTTP ${providerResponse.status}; using catalogue fallback.`);
+          return catalogueFallback();
         }
         const result = await providerResponse.json();
-        const reply = geminiApiKey
-          ? result.candidates?.[0]?.content?.parts?.filter(part => typeof part.text === "string").map(part => part.text).join("").trim()
-          : result.choices?.[0]?.message?.content;
+        const reply = result.choices?.[0]?.message?.content;
         if (typeof reply !== "string" || !reply.trim()) {
-          console.warn(`${provider} assistant returned no usable reply; using catalogue fallback.`);
-          return sendJson(response, 200, { reply: localAssistantReply(message), source: "catalogue_fallback" });
+          console.warn("OpenAI assistant returned no usable reply; using catalogue fallback.");
+          return catalogueFallback();
         }
-        return sendJson(response, 200, { reply: reply.trim(), source: geminiApiKey ? "gemini" : "openai" });
+        return sendJson(response, 200, { reply: reply.trim(), source: "openai" });
       } catch (error) {
-        console.error(`${provider} assistant request failed; using catalogue fallback:`, error.name || "Error");
-        return sendJson(response, 200, { reply: localAssistantReply(message), source: "catalogue_fallback" });
+        console.error("OpenAI assistant request failed; using catalogue fallback:", error.name || "Error");
+        return catalogueFallback();
       }
     } catch (error) {
       console.error("Could not process fragrance assistant request:", error);

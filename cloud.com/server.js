@@ -519,25 +519,42 @@ const server = http.createServer(async (request, response) => {
       ).map(({ role, content }) => ({ role, content })) : [];
       const provider = geminiApiKey ? "Gemini" : "OpenAI";
       const apiKey = geminiApiKey || openAiApiKey;
-      const baseUrl = geminiApiKey
-        ? (process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com/v1beta/openai").replace(/\/+$/, "")
-        : (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, "");
       const model = geminiApiKey
         ? (process.env.GEMINI_MODEL || "gemini-2.5-flash")
         : (process.env.OPENAI_MODEL || "gpt-4o-mini");
+      const systemPrompt = `You are Sillage's fragrance shopping assistant. Help customers choose from this current catalogue: ${JSON.stringify(catalogue)}. Recommend only listed products, use their listed prices in INR, ask a brief clarifying question when needed, and keep replies concise. Never claim to place orders or access customer accounts.`;
+      const geminiContents = [
+        ...history.map(({ role, content }) => ({
+          role: role === "assistant" ? "model" : "user",
+          parts: [{ text: content }]
+        })),
+        { role: "user", parts: [{ text: message }] }
+      ];
+      const providerUrl = geminiApiKey
+        ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`
+        : `${(process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, "")}/chat/completions`;
+      const providerHeaders = { "Content-Type": "application/json" };
+      if (!geminiApiKey) providerHeaders.Authorization = `Bearer ${apiKey}`;
+      const providerBody = geminiApiKey
+        ? {
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: geminiContents,
+          generationConfig: { maxOutputTokens: 300 }
+        }
+        : {
+          model,
+          messages: [
+            { role: "system", content: systemPrompt },
+            ...history,
+            { role: "user", content: message }
+          ],
+          max_tokens: 300
+        };
       try {
-        const providerResponse = await fetch(`${baseUrl}/chat/completions`, {
+        const providerResponse = await fetch(providerUrl, {
           method: "POST",
-          headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model,
-            messages: [
-              { role: "system", content: `You are Sillage's fragrance shopping assistant. Help customers choose from this current catalogue: ${JSON.stringify(catalogue)}. Recommend only listed products, use their listed prices in INR, ask a brief clarifying question when needed, and keep replies concise. Never claim to place orders or access customer accounts.` },
-              ...history,
-              { role: "user", content: message }
-            ],
-            max_tokens: 300
-          }),
+          headers: providerHeaders,
+          body: JSON.stringify(providerBody),
           signal: AbortSignal.timeout(20000)
         });
         if (!providerResponse.ok) {
@@ -545,7 +562,9 @@ const server = http.createServer(async (request, response) => {
           return sendJson(response, 200, { reply: localAssistantReply(message), source: "catalogue_fallback" });
         }
         const result = await providerResponse.json();
-        const reply = result.choices?.[0]?.message?.content;
+        const reply = geminiApiKey
+          ? result.candidates?.[0]?.content?.parts?.filter(part => typeof part.text === "string").map(part => part.text).join("").trim()
+          : result.choices?.[0]?.message?.content;
         if (typeof reply !== "string" || !reply.trim()) {
           console.warn(`${provider} assistant returned no usable reply; using catalogue fallback.`);
           return sendJson(response, 200, { reply: localAssistantReply(message), source: "catalogue_fallback" });

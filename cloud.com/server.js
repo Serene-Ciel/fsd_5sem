@@ -3,16 +3,20 @@
 const http = require("node:http");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { randomUUID, randomBytes, scrypt: deriveKey, timingSafeEqual } = require("node:crypto");
+const { randomUUID, randomBytes, createHash, scrypt: deriveKey, timingSafeEqual } = require("node:crypto");
 const { promisify } = require("node:util");
 
 const HOST = "0.0.0.0";
 const PORT = process.env.PORT || 10000;
 const ORDER_FILE = path.join(__dirname, "orders.json");
 const ACCOUNT_FILE = path.join(__dirname, "accounts.json");
+const NEWSLETTER_FILE = path.join(__dirname, "newsletter.json");
 const SESSION_TTL_SECONDS = 12 * 60 * 60;
 const scrypt = promisify(deriveKey);
 const sessions = new Map();
+const adminSessions = new Map();
+const adminLoginAttempts = new Map();
+const ORDER_STATUSES = ["received", "confirmed", "shipped", "delivered", "cancelled"];
 const products = [
   { id: "oud-wood", brand: "Chanel", name: "Coco Noir Eau de Parfum", note: "A luminous amber fragrance with a softly sensual finish.", price: 22750, regular: 26500, rating: 4.9, reviews: 124, category: "amber", image: "hero-amber.jpg", stock: true },
   { id: "bleu-de-chanel", brand: "Chanel", name: "Bleu de Chanel Eau de Parfum", note: "A confident aromatic wood with a fresh, polished edge.", price: 22900, regular: 25500, rating: 4.8, reviews: 86, category: "oud", image: "hero-noir.jpg", stock: true, hasVariants: true, variants: [{ id: "bleu-de-chanel-50", label: "50ml", price: 16900, regular: 19500, stock: true }, { id: "bleu-de-chanel", label: "100ml", price: 22900, regular: 25500, stock: true }] },
@@ -35,6 +39,28 @@ function sendJson(response, status, value, headers = {}) {
     ...headers
   });
   response.end(JSON.stringify(value));
+}
+
+let newsletterWriteQueue = Promise.resolve();
+async function saveNewsletterEmail(email) {
+  const write = async () => {
+    let subscribers = [];
+    try {
+      subscribers = JSON.parse(await fs.readFile(NEWSLETTER_FILE, "utf8"));
+      if (!Array.isArray(subscribers)) throw new Error("Newsletter data file must contain an array.");
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    if (subscribers.some(entry => entry.email === email)) return false;
+    subscribers.push({ email, subscribedAt: new Date().toISOString() });
+    const temporaryFile = `${NEWSLETTER_FILE}.${process.pid}.tmp`;
+    await fs.writeFile(temporaryFile, JSON.stringify(subscribers, null, 2), { mode: 0o600 });
+    await fs.rename(temporaryFile, NEWSLETTER_FILE);
+    return true;
+  };
+  const pendingWrite = newsletterWriteQueue.then(write, write);
+  newsletterWriteQueue = pendingWrite.catch(() => {});
+  return pendingWrite;
 }
 
 function validateRegistration(body) {
@@ -108,7 +134,8 @@ function getSession(request) {
 }
 
 function sessionCookie(token, request, maxAge = SESSION_TTL_SECONDS) {
-  const secure = request.socket.encrypted ? "; Secure" : "";
+  const forwardedProtocol = request.headers["x-forwarded-proto"]?.split(",")[0].trim();
+  const secure = request.socket.encrypted || forwardedProtocol === "https" ? "; Secure" : "";
   return `sillage_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure}`;
 }
 
@@ -140,11 +167,13 @@ function validateOrder(body) {
     return { error: "Delivery details are required." };
   }
   const name = typeof customer.name === "string" ? customer.name.trim() : "";
+  const email = typeof customer.email === "string" ? customer.email.trim().toLowerCase() : "";
   const phone = typeof customer.phone === "string" ? customer.phone.trim() : "";
   const postalCode = typeof customer.postalCode === "string" ? customer.postalCode.trim() : "";
   const state = typeof customer.state === "string" ? customer.state.trim() : "";
   const address = typeof customer.address === "string" ? customer.address.trim() : "";
   if (name.length < 2 || name.length > 100) return { error: "Enter a valid full name." };
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return { error: "Enter a valid email address." };
   if (!/^\+?[0-9 ()-]{10,16}$/.test(phone)) return { error: "Enter a valid phone number." };
   if (!/^[0-9]{6}$/.test(postalCode)) return { error: "Enter a valid six-digit PIN code." };
   if (!state || state.length > 80) return { error: "Choose a valid state." };
@@ -169,7 +198,7 @@ function validateOrder(body) {
   });
   return {
     order: {
-      customer: { name, phone, postalCode, state, address },
+      customer: { name, email, phone, postalCode, state, address },
       items: orderItems,
       total: orderItems.reduce((sum, item) => sum + item.lineTotal, 0)
     }
@@ -186,7 +215,7 @@ async function saveOrder(order) {
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
-    orders.push(order);
+    orders.push({ status: "received", ...order });
     const temporaryFile = `${ORDER_FILE}.${process.pid}.tmp`;
     await fs.writeFile(temporaryFile, JSON.stringify(orders, null, 2), { mode: 0o600 });
     await fs.rename(temporaryFile, ORDER_FILE);
@@ -195,10 +224,210 @@ async function saveOrder(order) {
   return writeQueue;
 }
 
+async function updateOrderStatus(orderId, status) {
+  const write = async () => {
+    let orders;
+    try {
+      orders = JSON.parse(await fs.readFile(ORDER_FILE, "utf8"));
+      if (!Array.isArray(orders)) throw new Error("Order data file must contain an array.");
+    } catch (error) {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    }
+    const order = orders.find(entry => entry.orderId === orderId);
+    if (!order) return false;
+    order.status = status;
+    const temporaryFile = `${ORDER_FILE}.${process.pid}.tmp`;
+    await fs.writeFile(temporaryFile, JSON.stringify(orders, null, 2), { mode: 0o600 });
+    await fs.rename(temporaryFile, ORDER_FILE);
+    return true;
+  };
+  const pendingWrite = writeQueue.then(write, write);
+  writeQueue = pendingWrite.catch(() => {});
+  return pendingWrite;
+}
+
+function constantTimeMatches(value, expected) {
+  const valueHash = createHash("sha256").update(value).digest();
+  const expectedHash = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(valueHash, expectedHash);
+}
+
+function getAdminSession(request) {
+  const cookies = request.headers.cookie;
+  if (typeof cookies !== "string") return null;
+  const entry = cookies.split(";").map(cookie => cookie.trim()).find(cookie => cookie.startsWith("sillage_admin="));
+  const token = entry?.slice("sillage_admin=".length);
+  if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
+  const session = adminSessions.get(token);
+  if (!session) return null;
+  if (session.expiresAt <= Date.now()) {
+    adminSessions.delete(token);
+    return null;
+  }
+  return { token, ...session };
+}
+
+function adminSessionCookie(token, request, maxAge = SESSION_TTL_SECONDS) {
+  const forwardedProtocol = request.headers["x-forwarded-proto"]?.split(",")[0].trim();
+  const secure = request.socket.encrypted || forwardedProtocol === "https" ? "; Secure" : "";
+  return `sillage_admin=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure}`;
+}
+
 const server = http.createServer(async (request, response) => {
   const pathname = new URL(request.url, `http://${HOST}`).pathname;
+  if (request.method === "GET" && pathname === "/admin") {
+    try {
+      const page = await fs.readFile(path.join(__dirname, "admin.html"));
+      response.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin"
+      });
+      return response.end(page);
+    } catch (error) {
+      console.error("Could not read the admin portal:", error);
+      return sendJson(response, 500, { error: "The admin portal could not be loaded." });
+    }
+  }
+  if (pathname.startsWith("/api/admin/")) {
+    if (request.method === "POST" && pathname === "/api/admin/login") {
+      if (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD.length < 16) {
+        return sendJson(response, 503, { error: "Admin access is not configured. Set ADMIN_EMAIL and an ADMIN_PASSWORD of at least 16 characters." });
+      }
+      const now = Date.now();
+      const client = request.socket.remoteAddress || "unknown";
+      const attempts = adminLoginAttempts.get(client);
+      if (attempts && attempts.resetAt > now && attempts.count >= 8) {
+        return sendJson(response, 429, { error: "Too many sign-in attempts. Please wait 15 minutes and try again." });
+      }
+      try {
+        if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")) {
+          return sendJson(response, 415, { error: "Content-Type must be application/json." });
+        }
+        const body = await readJson(request);
+        const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+        const password = typeof body?.password === "string" ? body.password : "";
+        const valid = constantTimeMatches(email, process.env.ADMIN_EMAIL.trim().toLowerCase())
+          & constantTimeMatches(password, process.env.ADMIN_PASSWORD);
+        if (!valid) {
+          const current = attempts && attempts.resetAt > now ? attempts : { count: 0, resetAt: now + 15 * 60 * 1000 };
+          current.count += 1;
+          adminLoginAttempts.set(client, current);
+          return sendJson(response, 401, { error: "Email or password is incorrect." });
+        }
+        adminLoginAttempts.delete(client);
+        const token = randomBytes(32).toString("base64url");
+        adminSessions.set(token, { email, expiresAt: now + SESSION_TTL_SECONDS * 1000 });
+        return sendJson(response, 200, { admin: { email } }, { "Set-Cookie": adminSessionCookie(token, request) });
+      } catch (error) {
+        console.error("Could not process admin sign-in:", error);
+        return sendJson(response, error.status || 500, { error: error.status ? error.message : "Admin sign-in could not be completed. Please try again." });
+      }
+    }
+    const session = getAdminSession(request);
+    if (!session) return sendJson(response, 401, { error: "Sign in to the admin portal." });
+    if (request.method === "GET" && pathname === "/api/admin/session") {
+      return sendJson(response, 200, { admin: { email: session.email } });
+    }
+    if (request.method === "POST" && pathname === "/api/admin/logout") {
+      adminSessions.delete(session.token);
+      return sendJson(response, 200, { message: "Signed out." }, { "Set-Cookie": adminSessionCookie("", request, 0) });
+    }
+    if (request.method === "GET" && pathname === "/api/admin/orders") {
+      try {
+        const orders = JSON.parse(await fs.readFile(ORDER_FILE, "utf8"));
+        if (!Array.isArray(orders)) throw new Error("Order data file must contain an array.");
+        return sendJson(response, 200, { orders: orders.slice().reverse() });
+      } catch (error) {
+        if (error.code === "ENOENT") return sendJson(response, 200, { orders: [] });
+        console.error("Could not load admin orders:", error);
+        return sendJson(response, 500, { error: "Orders could not be loaded." });
+      }
+    }
+    const orderMatch = pathname.match(/^\/api\/admin\/orders\/(SIL-[A-Z0-9-]+)$/);
+    if (request.method === "PATCH" && orderMatch) {
+      try {
+        if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")) {
+          return sendJson(response, 415, { error: "Content-Type must be application/json." });
+        }
+        const body = await readJson(request);
+        if (!ORDER_STATUSES.includes(body?.status)) return sendJson(response, 400, { error: "Choose a valid order status." });
+        const updated = await updateOrderStatus(orderMatch[1], body.status);
+        if (!updated) return sendJson(response, 404, { error: "Order not found." });
+        return sendJson(response, 200, { orderId: orderMatch[1], status: body.status });
+      } catch (error) {
+        console.error("Could not update order status:", error);
+        return sendJson(response, error.status || 500, { error: error.status ? error.message : "Order status could not be updated." });
+      }
+    }
+    return sendJson(response, 404, { error: "Not found." });
+  }
+  if (request.method === "POST" && pathname === "/api/assistant") {
+    if (!process.env.OPENAI_API_KEY) {
+      return sendJson(response, 503, { error: "The fragrance assistant is unavailable until OPENAI_API_KEY is configured." });
+    }
+    if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")) {
+      return sendJson(response, 415, { error: "Content-Type must be application/json." });
+    }
+    try {
+      const body = await readJson(request);
+      const message = typeof body?.message === "string" ? body.message.trim() : "";
+      if (!message || message.length > 1000) return sendJson(response, 400, { error: "Enter a message of up to 1,000 characters." });
+      const catalogue = products.filter(product => !product.hidden).map(({ name, brand, note, category, price }) => ({ name, brand, note, category, price }));
+      const history = Array.isArray(body?.history) ? body.history.slice(-8).filter(entry =>
+        entry && ["user", "assistant"].includes(entry.role) && typeof entry.content === "string" && entry.content.length <= 1000
+      ).map(({ role, content }) => ({ role, content })) : [];
+      const baseUrl = (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, "");
+      const providerResponse = await fetch(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${process.env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: process.env.OPENAI_MODEL || "gpt-4o-mini",
+          messages: [
+            { role: "system", content: `You are Sillage's fragrance shopping assistant. Help customers choose from this current catalogue: ${JSON.stringify(catalogue)}. Recommend only listed products, use their listed prices in INR, ask a brief clarifying question when needed, and keep replies concise. Never claim to place orders or access customer accounts.` },
+            ...history,
+            { role: "user", content: message }
+          ],
+          max_tokens: 300
+        }),
+        signal: AbortSignal.timeout(20000)
+      });
+      if (!providerResponse.ok) {
+        console.error("Fragrance assistant provider returned HTTP", providerResponse.status);
+        return sendJson(response, 502, { error: "The fragrance assistant could not respond right now. Please try again shortly." });
+      }
+      const result = await providerResponse.json();
+      const reply = result.choices?.[0]?.message?.content;
+      if (typeof reply !== "string" || !reply.trim()) {
+        return sendJson(response, 502, { error: "The fragrance assistant returned an empty reply. Please try again." });
+      }
+      return sendJson(response, 200, { reply: reply.trim() });
+    } catch (error) {
+      console.error("Could not process fragrance assistant request:", error);
+      return sendJson(response, error.status || 502, { error: error.status ? error.message : "The fragrance assistant could not respond right now. Please try again shortly." });
+    }
+  }
   if (request.method === "GET" && pathname === "/api/products") {
     return sendJson(response, 200, products);
+  }
+  if (request.method === "POST" && pathname === "/api/newsletter") {
+    if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")) {
+      return sendJson(response, 415, { error: "Content-Type must be application/json." });
+    }
+    try {
+      const body = await readJson(request);
+      const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+      if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+        return sendJson(response, 400, { error: "Enter a valid email address." });
+      }
+      const added = await saveNewsletterEmail(email);
+      return sendJson(response, 200, { message: added ? "You’re on the list. Look out for a note from us." : "You’re already on the list. Thank you for being here." });
+    } catch (error) {
+      console.error("Could not save newsletter subscription:", error);
+      return sendJson(response, error.status || 500, { error: error.status ? error.message : "Newsletter sign-up could not be completed. Please try again." });
+    }
   }
   if (request.method === "POST" && (pathname === "/api/account/register" || pathname === "/api/account/login")) {
     if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")) {
@@ -297,7 +526,7 @@ const server = http.createServer(async (request, response) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Sillage demo store running at http://${HOST}:${PORT}`);
+  console.log(`Sillage storefront running at http://${HOST}:${PORT}`);
 });
 
 server.on("error", error => {

@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#11100f">
+  <meta name="theme-color" content="#080808">
   <meta name="description" content="Explore Sillage's considered collection of authentic fragrances.">
   <title>Shop fragrances · Sillage</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Cormorant+Garamond:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
     :root { color-scheme: dark; --bg:#11100f; --panel:#191715; --line:#39352e; --text:#f2eee5; --muted:#aaa399; --gold:#c9a65a; --wine:#5a1822; --sans:"DM Sans",Arial,sans-serif; --serif:"Playfair Display",Georgia,serif; }
     * { box-sizing:border-box; }
@@ -50,11 +50,37 @@
     .button:disabled { opacity:.55; cursor:not-allowed; }
     .empty { grid-column:1/-1; padding:55px; border:1px solid var(--line); color:var(--muted); text-align:center; }
     footer { padding:25px 0; border-top:1px solid var(--line); color:var(--muted); font-size:9px; }
+    :root { --bg:#080808; --panel:#121212; --line:rgba(212,175,55,.25); --text:#f5f0e6; --muted:#aaa399; --gold:#d4af37; --wine:#c5a059; --sans:"Montserrat",Arial,sans-serif; --serif:"Cormorant Garamond",Georgia,serif; }
+    body { background:#080808; color:#f5f0e6; }
+    .ambient-glow { position:fixed; z-index:8; inset:0; pointer-events:none; opacity:.34; mix-blend-mode:screen; background:radial-gradient(520px circle at var(--pointer-x,50%) var(--pointer-y,30%),rgba(212,175,55,.11),transparent 72%); }
+    header { background:rgba(8,8,8,.95); }
+    .logo,h1,.card h2 { color:#d4af37; font-family:var(--serif); }
+    nav { font-family:var(--sans); }
+    .card { border:1px solid var(--line); background:#121212; transition:transform .3s,border-color .3s,box-shadow .3s; }
+    .card:hover { transform:translateY(-5px); border-color:rgba(212,175,55,.7); box-shadow:0 12px 40px rgba(212,175,55,.1); }
+    .photo { background:#0d0d0d; }
+    input,select { border-color:var(--line); background:#111; }
+    .brand,.intro,.note,.results { color:var(--muted); }
+    .brand.active,.brand:hover,.price { color:#d4af37; }
+    .brand { border-color:var(--line); }
+    .button { border-color:#d4af37; background:#d4af37; color:#090909; }
+    .heart { border:1px solid var(--line); background:#080808; color:#d4af37; }
+    .heart.saved { color:#d4af37; }
+    .button-row { display:grid; grid-template-columns:1fr 1fr; gap:7px; }
+    .quick-view { min-height:39px; border:1px solid var(--line); background:transparent; color:#e4cc83; cursor:pointer; font-size:9px; letter-spacing:.12em; }
+    .sizes { display:flex; gap:6px; margin:4px 0 2px; }
+    .sizes button { padding:7px 9px; border:1px solid var(--line); background:transparent; color:var(--muted); cursor:pointer; font-size:9px; }
+    .sizes button.active { border-color:#d4af37; color:#e4cc83; }
+    .modal-layer { position:fixed; z-index:10; inset:0; display:none; place-items:center; padding:20px; background:#000b; }
+    .modal-layer.open { display:grid; }
+    .quick-modal { width:min(440px,100%); padding:28px; border:1px solid var(--line); background:#10100f; }
     @media(max-width:850px) { .grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
     @media(max-width:620px) { .wrap { width:calc(100% - 28px); } .header-inner { min-height:63px; } nav { display:none; } .grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:11px; } .card-body { padding:11px; } .card h2 { font-size:15px; } .filters { grid-template-columns:1fr; } main { padding-top:38px; } }
   </style>
 </head>
 <body>
+  <div class="ambient-glow" aria-hidden="true"></div>
+  <div class="modal-layer" id="quickModal"><div class="quick-modal"><button id="quickClose" class="button" type="button">Close</button><div id="quickContent"></div></div></div>
   <header><div class="wrap header-inner"><a class="logo" href="/">SILLAGE<small>SCENT, WITH INTENTION</small></a><nav aria-label="Main navigation"><a href="/">HOME</a><a href="/shop" aria-current="page">SHOP ALL</a><a href="/#brands">FRAGRANCE HOUSES</a><a href="/#contact">CONTACT</a></nav><a class="utility" href="/?openCart=1" id="bagLink">BAG · <span id="cartCount">0</span></a></div></header>
   <main class="wrap">
     <div class="eyebrow">The Sillage collection</div><h1>Find your next signature.</h1><p class="intro">Explore fragrances selected for their character, craft, and the way they make a moment your own.</p>
@@ -67,6 +93,7 @@
     const $ = selector => document.querySelector(selector);
     const money = value => `Rs. ${Number(value).toLocaleString("en-IN")}`;
     const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, character => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[character]));
+    const priceFor = (item,size) => Number(size === "50ml" ? item.price50ml || item.variants?.find(variant => variant.label === "50ml")?.price || Math.round(item.price*.72) : item.price100ml || item.price);
     const readList = key => { try { const value = JSON.parse(localStorage.getItem(key) || "[]"); return Array.isArray(value) ? value : []; } catch (error) { console.warn(`Could not read ${key}.`, error); return []; } };
     let catalogue = [];
     let brandFilter = "";
@@ -80,7 +107,7 @@
       if (sort === "price-high") found.sort((a,b) => b.price - a.price);
       if (sort === "name") found.sort((a,b) => a.name.localeCompare(b.name));
       $("#resultCount").textContent = `${found.length} ${found.length === 1 ? "fragrance" : "fragrances"}${brandFilter ? ` · ${brandFilter}` : ""}`;
-      $("#products").innerHTML = found.length ? found.map(item => `<article class="card"><div class="photo"><button class="heart ${wishlist.includes(item.id) ? "saved" : ""}" type="button" data-wishlist="${escapeHtml(item.id)}" aria-label="${wishlist.includes(item.id) ? "Remove from" : "Add to"} wishlist">${wishlist.includes(item.id) ? "♥" : "♡"}</button><a href="/products/${encodeURIComponent(item.id)}"><img src="/images/${encodeURIComponent(item.image)}" alt="${escapeHtml(item.name)} by ${escapeHtml(item.brand)}" loading="lazy"></a></div><div class="card-body"><div class="card-brand">${escapeHtml(item.brand)}</div><h2><a href="/products/${encodeURIComponent(item.id)}">${escapeHtml(item.name)}</a></h2><div class="note">${escapeHtml(item.note)}</div><div class="price">${money(item.price)}</div><button class="button" type="button" data-add="${escapeHtml(item.id)}" ${item.stock ? "" : "disabled"}>${item.stock ? "Add to bag" : "Currently unavailable"}</button></div></article>`).join("") : '<p class="empty">No fragrances match this search. Try another name, note, or house.</p>';
+      $("#products").innerHTML = found.length ? found.map(item => `<article class="card" data-product="${escapeHtml(item.id)}" data-selected-size="100ml"><div class="photo"><button class="heart ${wishlist.includes(item.id) ? "saved" : ""}" type="button" data-wishlist="${escapeHtml(item.id)}" aria-label="${wishlist.includes(item.id) ? "Remove from" : "Add to"} wishlist">${wishlist.includes(item.id) ? "♥" : "♡"}</button><a href="/products/${encodeURIComponent(item.id)}"><img src="/images/${encodeURIComponent(item.image)}" alt="${escapeHtml(item.name)} by ${escapeHtml(item.brand)}" loading="lazy"></a></div><div class="card-body"><div class="card-brand">${escapeHtml(item.brand)}</div><h2><a href="/products/${encodeURIComponent(item.id)}">${escapeHtml(item.name)}</a></h2><div class="note">${escapeHtml(item.note)}</div><div class="price">${money(priceFor(item,"100ml"))}</div><div class="sizes"><button type="button" data-size="50ml">50ml</button><button type="button" data-size="100ml" class="active">100ml</button></div><div class="button-row"><button class="quick-view" type="button" data-quick-view="${escapeHtml(item.id)}">Quick view</button><button class="button" type="button" data-add="${escapeHtml(item.id)}" ${item.stock ? "" : "disabled"}>${item.stock ? "Add" : "Sold out"}</button><button class="button" type="button" data-buy="${escapeHtml(item.id)}" ${item.stock ? "" : "disabled"}>Buy now</button></div></div></article>`).join("") : '<p class="empty">No fragrances match this search. Try another name, note, or house.</p>';
       $("#brands").innerHTML = `<button class="brand ${brandFilter ? "" : "active"}" type="button" data-brand="">ALL HOUSES</button>${[...new Set(catalogue.filter(item => !item.hidden).map(item => item.brand))].sort().map(brand => `<button class="brand ${brand.toLowerCase() === brandFilter.toLowerCase() ? "active" : ""}" type="button" data-brand="${escapeHtml(brand)}">${escapeHtml(brand.toUpperCase())}</button>`).join("")}`;
     }
     function saveWishlist() { localStorage.setItem("sillage-wishlist", JSON.stringify(wishlist)); }
@@ -89,6 +116,15 @@
     $("#sort").addEventListener("change", render);
     $("#brands").addEventListener("click", event => { const button = event.target.closest("[data-brand]"); if (button) { brandFilter = button.dataset.brand; render(); } });
     $("#products").addEventListener("click", event => {
+      const sizeButton = event.target.closest("[data-size]");
+      if (sizeButton) {
+        const card = sizeButton.closest("[data-product]");
+        card.dataset.selectedSize = sizeButton.dataset.size;
+        card.querySelectorAll("[data-size]").forEach(button => button.classList.toggle("active", button === sizeButton));
+        const product = catalogue.find(item => item.id === card.dataset.product);
+        card.querySelector(".price").textContent = money(priceFor(product,card.dataset.selectedSize));
+        return;
+      }
       const heart = event.target.closest("[data-wishlist]");
       if (heart) {
         const id = heart.dataset.wishlist;
@@ -99,21 +135,42 @@
       if (add) {
         const item = catalogue.find(product => product.id === add.dataset.add);
         if (!item || !item.stock) return;
-        const existing = cart.find(entry => entry.id === item.id);
+        const size = add.closest("[data-product]").dataset.selectedSize;
+        const existing = cart.find(entry => entry.id === item.id && (entry.size || "100ml") === size);
         if (existing) existing.quantity = Math.min(10, existing.quantity + 1);
-        else cart.push({ id:item.id, quantity:1 });
+        else cart.push({ id:item.id, size, quantity:1 });
         saveCart();
         add.textContent = "Added to bag";
         setTimeout(() => { if (add.isConnected) add.textContent = "Add to bag"; }, 1200);
       }
+      const quick = event.target.closest("[data-quick-view]");
+      if (quick) {
+        const item = catalogue.find(product => product.id === quick.dataset.quickView);
+        if (!item) return;
+        $("#quickContent").innerHTML = `<p class="eyebrow">${escapeHtml(item.brand)}</p><h1>${escapeHtml(item.name)}</h1><p>${escapeHtml(item.note)}</p><p>50ml · ${money(priceFor(item,"50ml"))} &nbsp; / &nbsp; 100ml · ${money(priceFor(item,"100ml"))}</p>`;
+        $("#quickModal").classList.add("open");
+      }
+      const buy = event.target.closest("[data-buy]");
+      if (buy) {
+        const item = catalogue.find(product => product.id === buy.dataset.buy);
+        if (!item || !item.stock) return;
+        const size = buy.closest("[data-product]").dataset.selectedSize;
+        const existing = cart.find(entry => entry.id === item.id && (entry.size || "100ml") === size);
+        if (existing) existing.quantity = Math.min(10, existing.quantity + 1); else cart.push({ id:item.id, size, quantity:1 });
+        saveCart();
+        location.href = "/?openCart=1";
+      }
     });
+    $("#quickClose").addEventListener("click", () => $("#quickModal").classList.remove("open"));
+    $("#quickModal").addEventListener("click", event => { if (event.target === $("#quickModal")) $("#quickModal").classList.remove("open"); });
     $("#year").textContent = new Date().getFullYear();
     saveCart();
     fetch("/api/products").then(response => { if (!response.ok) throw new Error("The fragrance catalogue could not be loaded."); return response.json(); }).then(items => {
       if (!Array.isArray(items)) throw new Error("The fragrance catalogue response is invalid.");
-      catalogue = items;
+      catalogue = items.map(item => ({ ...item, price50ml: Number(item.price50ml || item.variants?.find(variant => variant.label === "50ml")?.price || Math.round(item.price*.72)), price100ml: Number(item.price100ml || item.price) }));
       render();
     }).catch(error => { console.error(error); $("#products").innerHTML = '<p class="empty">The collection could not be loaded. Please refresh the page.</p>'; });
+    document.addEventListener("pointermove", event => { document.documentElement.style.setProperty("--pointer-x", `${event.clientX}px`); document.documentElement.style.setProperty("--pointer-y", `${event.clientY}px`); }, { passive:true });
   </script>
 </body>
 </html>

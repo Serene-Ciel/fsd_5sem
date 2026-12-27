@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#11100f">
+  <meta name="theme-color" content="#080808">
   <meta name="description" content="Discover a considered fragrance from Sillage.">
   <title>Fragrance · Sillage</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Cormorant+Garamond:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
     :root { color-scheme:dark; --bg:#11100f; --panel:#191715; --line:#39352e; --text:#f2eee5; --muted:#aaa399; --gold:#c9a65a; --wine:#5a1822; --sans:"DM Sans",Arial,sans-serif; --serif:"Playfair Display",Georgia,serif; }
     * { box-sizing:border-box; } body { margin:0; background:var(--bg); color:var(--text); font:14px var(--sans); } a { color:inherit; text-decoration:none; } button { font:inherit; }
@@ -20,39 +20,70 @@
     .photo { min-height:400px; aspect-ratio:1/1; overflow:hidden; background:#211f1c; } .photo img { width:100%; height:100%; object-fit:cover; }
     .eyebrow { color:var(--gold); font-size:9px; font-weight:700; letter-spacing:.2em; text-transform:uppercase; } h1 { margin:12px 0; font:clamp(34px,5vw,54px)/1.13 var(--serif); } .rating { color:var(--gold); font-size:10px; } .rating span { margin-left:8px; color:var(--muted); }
     .copy { max-width:490px; margin:20px 0; color:var(--muted); font-size:12px; line-height:1.9; } .price { color:var(--gold); font-size:18px; font-weight:700; }
-    .availability { margin:12px 0 20px; color:var(--muted); font-size:10px; } .actions { display:grid; grid-template-columns:1fr auto; gap:10px; }
+    .availability { margin:12px 0 20px; color:var(--muted); font-size:10px; }     .actions { display:grid; grid-template-columns:1fr 1fr auto; gap:10px; }
     .button { min-height:48px; padding:0 20px; border:1px solid var(--gold); background:var(--gold); color:#14120e; cursor:pointer; font-size:9px; font-weight:700; letter-spacing:.13em; text-transform:uppercase; }
     .button:disabled { opacity:.55; cursor:not-allowed; } .heart { width:48px; border:1px solid #d6d6d6; background:#fff; color:#141414; cursor:pointer; font-size:21px; } .heart.saved { color:var(--wine); }
     .assurance { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; padding-top:23px; border-top:1px solid var(--line); color:var(--muted); font-size:9px; line-height:1.6; }
     .related-title { margin:0 0 17px; font:30px var(--serif); } .related { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; } .related a { padding:17px; border:1px solid var(--line); background:var(--panel); } .related small { color:var(--gold); font-size:8px; letter-spacing:.15em; text-transform:uppercase; } .related strong { display:block; margin-top:8px; font:16px var(--serif); }
     .status { padding:55px 0; color:var(--muted); text-align:center; } footer { padding:24px 0; border-top:1px solid var(--line); color:var(--muted); font-size:9px; }
+    :root { --bg:#080808; --panel:#121212; --line:rgba(212,175,55,.25); --text:#f5f0e6; --muted:#aaa399; --gold:#d4af37; --wine:#c5a059; --sans:"Montserrat",Arial,sans-serif; --serif:"Cormorant Garamond",Georgia,serif; }
+    body { background:#080808; color:#f5f0e6; }
+    .ambient-glow { position:fixed; z-index:8; inset:0; pointer-events:none; opacity:.34; mix-blend-mode:screen; background:radial-gradient(520px circle at var(--pointer-x,50%) var(--pointer-y,30%),rgba(212,175,55,.11),transparent 72%); }
+    header { background:rgba(8,8,8,.95); }
+    .logo,h1,.related-title { color:#d4af37; }
+    .product { position:relative; }
+    .photo,.related a { border:1px solid var(--line); background:#121212; }
+    .photo { box-shadow:0 10px 40px rgba(212,175,55,.08); }
+    .button { border-color:#d4af37; background:#d4af37; color:#080808; }
+    .heart { border-color:var(--line); background:#080808; color:#d4af37; }
+    .related a:hover { border-color:#d4af37; box-shadow:0 10px 32px rgba(212,175,55,.1); }
+    .size-select { display:flex; gap:8px; margin:18px 0; }
+    .size-select button { min-height:38px; padding:0 14px; border:1px solid var(--line); background:#10100f; color:var(--muted); cursor:pointer; }
+    .size-select button.active { border-color:#d4af37; color:#e4cc83; }
+    .actions { grid-template-columns:1fr 1fr auto; }
     @media(max-width:650px) { .wrap { width:calc(100% - 28px); } nav { display:none; } .product { grid-template-columns:1fr; gap:25px; margin-top:22px; } .photo { min-height:0; } .assurance { grid-template-columns:1fr; gap:8px; } .related { grid-template-columns:1fr; } }
   </style>
 </head>
 <body>
+  <div class="ambient-glow" aria-hidden="true"></div>
   <header><div class="wrap header-inner"><a class="logo" href="/">SILLAGE<small>SCENT, WITH INTENTION</small></a><nav aria-label="Main navigation"><a href="/">HOME</a><a href="/shop">SHOP ALL</a><a href="/#brands">FRAGRANCE HOUSES</a><a href="/#contact">CONTACT</a></nav><a href="/?openCart=1" aria-label="Open shopping bag">BAG · <span id="cartCount">0</span></a></div></header>
   <main class="wrap"><div class="crumb"><a href="/">Home</a> / <a href="/shop">Fragrances</a> / <span id="crumbName">Loading</span></div><div id="productRoot" class="status" role="status">Loading fragrance details…</div><section id="relatedRoot" hidden><h2 class="related-title">More to discover</h2><div class="related" id="related"></div></section></main>
   <footer><div class="wrap">Sillage Fragrance House · India · Order requests are confirmed by the Sillage team before payment.</div></footer>
   <script>
     const $ = selector => document.querySelector(selector);
+    const $$ = selector => [...document.querySelectorAll(selector)];
     const money = value => `Rs. ${Number(value).toLocaleString("en-IN")}`;
+    const productPrice = (product,size) => Number(size === "50ml" ? product.price50ml || product.variants?.find(variant => variant.label === "50ml")?.price || Math.round(product.price*.72) : product.price100ml || product.price);
     const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, character => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[character]));
     const readList = key => { try { const value = JSON.parse(localStorage.getItem(key) || "[]"); return Array.isArray(value) ? value : []; } catch (error) { console.warn(`Could not read ${key}.`, error); return []; } };
     const pathId = decodeURIComponent(location.pathname.split("/").filter(Boolean).pop() || "");
     let catalogue = [];
     const cart = readList("sillage-cart");
     let wishlist = readList("sillage-wishlist");
+    let selectedSize = "100ml";
     function updateCartCount() { $("#cartCount").textContent = cart.reduce((total,item) => total + Number(item.quantity || 0),0); localStorage.setItem("sillage-cart",JSON.stringify(cart)); }
     function renderProduct(product) {
       document.title = `${product.name} · Sillage`;
       $("#crumbName").textContent = product.name;
       $("#productRoot").className = "product";
-      $("#productRoot").innerHTML = `<div class="photo"><img src="/images/${encodeURIComponent(product.image)}" alt="${escapeHtml(product.name)} by ${escapeHtml(product.brand)}"></div><section><div class="eyebrow">${escapeHtml(product.brand)}</div><h1>${escapeHtml(product.name)}</h1><div class="rating" aria-label="${Number(product.rating) || 0} out of 5 stars">★★★★★ <span>${Number(product.rating) || 0} · ${Number(product.reviews) || 0} reviews</span></div><p class="copy">${escapeHtml(product.note)}</p><div class="price">${money(product.price)}</div><p class="availability">${product.stock ? "Available to request · Sillage will confirm stock and delivery." : "Currently unavailable. Contact us for assistance."}</p><div class="actions"><button class="button" id="addToBag" ${product.stock ? "" : "disabled"}>${product.stock ? "Add to bag" : "Currently unavailable"}</button><button class="heart ${wishlist.includes(product.id) ? "saved" : ""}" type="button" id="wishlistButton" aria-label="${wishlist.includes(product.id) ? "Remove from" : "Add to"} wishlist">${wishlist.includes(product.id) ? "♥" : "♡"}</button></div><div class="assurance"><span>Authenticity is our promise.</span><span>Delivery across India, subject to serviceability.</span><span>No payment is taken before order confirmation.</span></div></section>`;
+      selectedSize = "100ml";
+      $("#productRoot").innerHTML = `<div class="photo"><img src="/images/${encodeURIComponent(product.image)}" alt="${escapeHtml(product.name)} by ${escapeHtml(product.brand)}"></div><section><div class="eyebrow">${escapeHtml(product.brand)}</div><h1>${escapeHtml(product.name)}</h1><div class="rating" aria-label="${Number(product.rating) || 0} out of 5 stars">★★★★★ <span>${Number(product.rating) || 0} · ${Number(product.reviews) || 0} reviews</span></div><p class="copy">${escapeHtml(product.note)}</p><div class="size-select" role="group" aria-label="Bottle size"><button type="button" data-size="50ml">50ml · ${money(productPrice(product,"50ml"))}</button><button type="button" data-size="100ml" class="active">100ml · ${money(productPrice(product,"100ml"))}</button></div><div class="price">${money(productPrice(product,selectedSize))}</div><p class="availability">${product.stock ? "Available to request · Sillage will confirm stock and delivery." : "Currently unavailable. Contact us for assistance."}</p><div class="actions"><button class="button" id="addToBag" ${product.stock ? "" : "disabled"}>${product.stock ? "Add to bag" : "Currently unavailable"}</button><button class="button" id="buyNow" ${product.stock ? "" : "disabled"}>Buy now</button><button class="heart ${wishlist.includes(product.id) ? "saved" : ""}" type="button" id="wishlistButton" aria-label="${wishlist.includes(product.id) ? "Remove from" : "Add to"} wishlist">${wishlist.includes(product.id) ? "♥" : "♡"}</button></div><div class="assurance"><span>Authenticity is our promise.</span><span>Delivery across India, subject to serviceability.</span><span>No payment is taken before order confirmation.</span></div></section>`;
+      $$(".size-select button").forEach(button => button.addEventListener("click", () => {
+        selectedSize = button.dataset.size;
+        $$(".size-select button").forEach(option => option.classList.toggle("active", option === button));
+        $(".price").textContent = money(productPrice(product,selectedSize));
+      }));
       $("#addToBag").addEventListener("click", event => {
-        const existing = cart.find(item => item.id === product.id);
-        if (existing) existing.quantity = Math.min(10,existing.quantity + 1); else cart.push({id:product.id,quantity:1});
+        const existing = cart.find(item => item.id === product.id && (item.size || "100ml") === selectedSize);
+        if (existing) existing.quantity = Math.min(10,existing.quantity + 1); else cart.push({id:product.id,size:selectedSize,quantity:1});
         updateCartCount();
         event.currentTarget.textContent = "Added to bag";
+      });
+      $("#buyNow").addEventListener("click", () => {
+        const existing = cart.find(item => item.id === product.id && (item.size || "100ml") === selectedSize);
+        if (existing) existing.quantity = Math.min(10,existing.quantity + 1); else cart.push({id:product.id,size:selectedSize,quantity:1});
+        updateCartCount();
+        location.href = "/?openCart=1";
       });
       $("#wishlistButton").addEventListener("click", event => {
         wishlist = wishlist.includes(product.id) ? wishlist.filter(id => id !== product.id) : [...wishlist,product.id];
@@ -62,17 +93,18 @@
         event.currentTarget.setAttribute("aria-label",`${wishlist.includes(product.id) ? "Remove from" : "Add to"} wishlist`);
       });
       const related = catalogue.filter(item => item.id !== product.id && !item.hidden).slice(0,3);
-      $("#related").innerHTML = related.map(item => `<a href="/products/${encodeURIComponent(item.id)}"><small>${escapeHtml(item.brand)}</small><strong>${escapeHtml(item.name)}</strong><p>${money(item.price)}</p></a>`).join("");
+      $("#related").innerHTML = related.map(item => `<a href="/products/${encodeURIComponent(item.id)}"><small>${escapeHtml(item.brand)}</small><strong>${escapeHtml(item.name)}</strong><p>${money(productPrice(item,"100ml"))}</p></a>`).join("");
       $("#relatedRoot").hidden = !related.length;
     }
     updateCartCount();
     fetch("/api/products").then(response => { if (!response.ok) throw new Error("The fragrance catalogue could not be loaded."); return response.json(); }).then(items => {
       if (!Array.isArray(items)) throw new Error("The fragrance catalogue response is invalid.");
-      catalogue = items;
+      catalogue = items.map(item => ({ ...item, price50ml:Number(item.price50ml || item.variants?.find(variant => variant.label === "50ml")?.price || Math.round(item.price*.72)), price100ml:Number(item.price100ml || item.price) }));
       const product = catalogue.find(item => item.id === pathId && !item.hidden);
       if (!product) throw new Error("This fragrance could not be found.");
       renderProduct(product);
     }).catch(error => { $("#productRoot").className = "status"; $("#productRoot").textContent = error.message || "Fragrance details are unavailable. Please try again."; });
+    document.addEventListener("pointermove", event => { document.documentElement.style.setProperty("--pointer-x", `${event.clientX}px`); document.documentElement.style.setProperty("--pointer-y", `${event.clientY}px`); }, { passive:true });
   </script>
 </body>
 </html>

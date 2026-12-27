@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#11100f">
+  <meta name="theme-color" content="#080808">
   <title>Admin portal · Sillage</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Cormorant+Garamond:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
     :root { color-scheme: dark; --bg: #11100f; --panel: #1a1917; --line: #39352e; --text: #f2eee5; --muted: #aaa399; --gold: #c9a65a; --wine: #64232c; --sans: "DM Sans", Arial, sans-serif; --serif: "Playfair Display", Georgia, serif; }
     * { box-sizing: border-box; }
@@ -72,9 +72,30 @@
       .orders-head input { width: 100%; }
       th, td { padding: 12px 10px; }
     }
+    :root { --bg:#080808; --panel:#121212; --line:rgba(212,175,55,.25); --text:#f5f0e6; --muted:#aaa399; --gold:#d4af37; --sans:"Montserrat",Arial,sans-serif; --serif:"Cormorant Garamond",Georgia,serif; }
+    body { background:radial-gradient(ellipse at 90% 0,rgba(212,175,55,.09),transparent 38%),var(--bg); }
+    .ambient-glow { position:fixed; z-index:0; inset:0; pointer-events:none; opacity:.34; mix-blend-mode:screen; background:radial-gradient(500px circle at var(--pointer-x,50%) var(--pointer-y,30%),rgba(212,175,55,.1),transparent 72%); }
+    .shell { position:relative; z-index:1; }
+    .topbar { border-color:var(--line); }
+    .brand,.metric strong,.eyebrow,.notice { color:var(--gold); }
+    .login-card,.metric,.orders-panel { border-color:var(--line); background:rgba(18,18,18,.96); }
+    .button { border-radius:0; background:var(--gold); border-color:var(--gold); }
+    .button:hover { background:#e9c85d; border-color:#e9c85d; }
+    input,select { border-radius:0; background:#0d0d0d; }
+    th,td { border-color:var(--line); }
+    td:first-child { color:var(--gold); }
+    .product-form { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; padding:18px; border-bottom:1px solid var(--line); }
+    .product-form .field { margin:0; }
+    .product-form .wide { grid-column:span 2; }
+    .product-form-actions { display:flex; align-items:end; gap:9px; }
+    .product-actions { display:flex; gap:7px; }
+    .product-actions button { min-height:30px; padding:0 9px; border:1px solid var(--line); background:transparent; color:var(--gold); cursor:pointer; font-size:9px; }
+    .product-actions button:hover { background:#211b0d; }
+    @media(max-width:640px) { .product-form { grid-template-columns:1fr 1fr; } .product-form .wide { grid-column:1/-1; } .product-form-actions { grid-column:1/-1; } }
   </style>
 </head>
 <body>
+  <div class="ambient-glow" aria-hidden="true"></div>
   <div class="shell">
     <header class="topbar"><a class="brand" href="/">SILLAGE<small>ADMINISTRATION</small></a><a href="/">← Back to storefront</a></header>
     <main>
@@ -99,20 +120,51 @@
           <div class="table-scroll"><table><thead><tr><th>Order</th><th>Customer</th><th>Items</th><th>Payment method</th><th>Total</th><th>Received</th><th>Status</th></tr></thead><tbody id="orderRows"></tbody></table></div>
           <div class="notice" id="notice" role="status" aria-live="polite"></div>
         </section>
+        <section class="orders-panel" aria-label="Product catalogue management">
+          <div class="orders-head"><h2>Fragrance catalogue</h2><p id="productMode">PostgreSQL catalogue management</p></div>
+          <form id="productForm" class="product-form">
+            <div class="field"><label for="productId">Product ID</label><input id="productId" name="id" pattern="[a-z0-9-]{2,80}" required></div>
+            <div class="field"><label for="productName">Name</label><input id="productName" name="name" maxlength="160" required></div>
+            <div class="field"><label for="productBrand">Brand</label><input id="productBrand" name="brand" maxlength="100" required></div>
+            <div class="field"><label for="productCategory">Category</label><input id="productCategory" name="category" maxlength="80" required></div>
+            <div class="field"><label for="productPrice50">50ml price</label><input id="productPrice50" name="price_50ml" type="number" min="1" step="1" required></div>
+            <div class="field"><label for="productPrice100">100ml price</label><input id="productPrice100" name="price_100ml" type="number" min="1" step="1" required></div>
+            <div class="field"><label for="productStock">Stock count</label><input id="productStock" name="stock" type="number" min="0" step="1" required></div>
+            <div class="field"><label for="productRating">Rating</label><input id="productRating" name="rating" type="number" min="0" max="5" step="0.1" value="0" required></div>
+            <div class="field"><label for="productDiscount">Discount %</label><input id="productDiscount" name="discount_pct" type="number" min="0" max="90" value="0" required></div>
+            <div class="field wide"><label for="productNotes">Fragrance notes</label><input id="productNotes" name="notes" maxlength="1000"></div>
+            <div class="field"><label for="productImage">Image filename (.jpg)</label><input id="productImage" name="image_url" pattern="[A-Za-z0-9-]+\.jpg"></div>
+            <div class="product-form-actions"><button class="button" id="saveProduct" type="submit">Add product</button><button class="button" id="cancelProductEdit" type="button" hidden>Cancel edit</button></div>
+          </form>
+          <div class="table-scroll"><table><thead><tr><th>Product</th><th>Family</th><th>50ml / 100ml</th><th>Stock</th><th>Actions</th></tr></thead><tbody id="productRows"></tbody></table></div>
+          <div class="notice" id="productNotice" role="status" aria-live="polite"></div>
+        </section>
         <section class="orders-panel" aria-label="Customer inquiries">
           <div class="orders-head"><h2>Customer inquiries</h2><input id="inquirySearch" type="search" placeholder="Search inquiries…" aria-label="Search inquiries"></div>
           <div class="table-scroll"><table><thead><tr><th>Reference</th><th>Customer</th><th>Topic</th><th>Message</th><th>Received</th></tr></thead><tbody id="inquiryRows"></tbody></table></div>
           <div class="notice" id="inquiryNotice" role="status" aria-live="polite"></div>
+        </section>
+        <section class="orders-panel" aria-label="Store activity history">
+          <div class="orders-head"><h2>Activity history</h2><input id="activitySearch" type="search" placeholder="Search activity…" aria-label="Search activity"></div>
+          <div class="table-scroll"><table><thead><tr><th>When</th><th>Actor</th><th>Activity</th><th>Record</th><th>Details</th></tr></thead><tbody id="activityRows"></tbody></table></div>
+          <div class="notice" id="activityNotice" role="status" aria-live="polite"></div>
         </section>
       </section>
     </main>
   </div>
   <script>
     const $ = selector => document.querySelector(selector);
+    document.addEventListener("pointermove", event => {
+      document.documentElement.style.setProperty("--pointer-x", `${event.clientX}px`);
+      document.documentElement.style.setProperty("--pointer-y", `${event.clientY}px`);
+    }, { passive: true });
     const currency = value => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(value);
     const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character]));
     let orders = [];
     let inquiries = [];
+    let activities = [];
+    let catalogueProducts = [];
+    let editingProductId = "";
     async function api(url, options = {}) {
       const response = await fetch(url, { credentials: "same-origin", ...options });
       const result = await response.json();
@@ -130,7 +182,7 @@
       $("#orderRows").innerHTML = visibleOrders.length ? visibleOrders.map(order => `<tr>
         <td>${escapeHtml(order.orderId)}</td>
         <td>${escapeHtml(order.customer.name)}<small>${escapeHtml(order.customer.email)} · ${escapeHtml(order.customer.phone)}<br>${escapeHtml(order.customer.address)}, ${escapeHtml(order.customer.state)} ${escapeHtml(order.customer.postalCode)}</small></td>
-        <td>${order.items.map(item => `${escapeHtml(item.name)} × ${Number(item.quantity)}`).join("<br>")}</td>
+        <td>${order.items.map(item => `${escapeHtml(item.name)}${item.size ? ` · ${escapeHtml(item.size)}` : ""} × ${Number(item.quantity)}`).join("<br>")}</td>
         <td>${escapeHtml(({ upi_qr_confirmation: "UPI / QR on Confirmation", cash_on_delivery: "Cash on Delivery", bank_transfer: "Bank Transfer" })[order.paymentMethod] || "Not recorded")}</td>
         <td>${currency(Number(order.total))}</td>
         <td>${escapeHtml(new Date(order.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }))}</td>
@@ -150,6 +202,20 @@
         <td>${escapeHtml(new Date(inquiry.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }))}</td>
       </tr>`).join("") : '<tr><td class="empty" colspan="5">No inquiries match your search.</td></tr>';
     }
+    function renderActivity() {
+      const query = $("#activitySearch").value.trim().toLowerCase();
+      const visibleEvents = activities.filter(event => `${event.actor} ${event.action} ${event.entityType} ${event.entityId || ""} ${JSON.stringify(event.details || {})}`.toLowerCase().includes(query));
+      $("#activityRows").innerHTML = visibleEvents.length ? visibleEvents.map(event => {
+        const details = Object.entries(event.details || {}).map(([key, value]) => `${key}: ${typeof value === "object" ? JSON.stringify(value) : value}`).join(" · ");
+        return `<tr>
+          <td>${escapeHtml(new Date(event.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }))}</td>
+          <td>${escapeHtml(event.actor)}</td>
+          <td>${escapeHtml(event.action.replace(/[._]/g, " "))}</td>
+          <td>${escapeHtml(event.entityType)}${event.entityId ? `<small>${escapeHtml(event.entityId)}</small>` : ""}</td>
+          <td>${escapeHtml(details || "—")}</td>
+        </tr>`;
+      }).join("") : '<tr><td class="empty" colspan="5">No activity matches your search.</td></tr>';
+    }
     async function loadOrders() {
       const result = await api("/api/admin/orders");
       orders = result.orders;
@@ -163,12 +229,41 @@
       inquiries = result.inquiries;
       renderInquiries();
     }
+    async function loadActivity() {
+      const result = await api("/api/admin/activity");
+      activities = result.events;
+      renderActivity();
+    }
+    function renderProducts() {
+      $("#productRows").innerHTML = catalogueProducts.length ? catalogueProducts.map(product => `<tr>
+        <td>${escapeHtml(product.name)}<small>${escapeHtml(product.brand)} · ${escapeHtml(product.id)}</small></td>
+        <td>${escapeHtml(product.category)}</td>
+        <td>${currency(product.price_50ml)} / ${currency(product.price_100ml)}</td>
+        <td>${Number(product.stock)}</td>
+        <td><div class="product-actions"><button type="button" data-edit-product="${escapeHtml(product.id)}">Edit</button><button type="button" data-delete-product="${escapeHtml(product.id)}">Delete</button></div></td>
+      </tr>`).join("") : '<tr><td class="empty" colspan="5">No products in the catalogue.</td></tr>';
+    }
+    async function loadProducts() {
+      const result = await api("/api/admin/products");
+      catalogueProducts = result.products;
+      $("#productMode").textContent = result.storage === "postgres" ? "PostgreSQL · CRUD enabled" : "Local JSON fallback · read-only";
+      renderProducts();
+    }
+    function resetProductForm() {
+      $("#productForm").reset();
+      $("#productId").disabled = false;
+      $("#productRating").value = "0";
+      $("#productDiscount").value = "0";
+      editingProductId = "";
+      $("#saveProduct").textContent = "Add product";
+      $("#cancelProductEdit").hidden = true;
+    }
     async function showDashboard() {
       const result = await api("/api/admin/session");
       $("#signedInAs").textContent = `Signed in as ${result.admin.email}`;
       $("#loginView").hidden = true;
       $("#dashboard").hidden = false;
-      await Promise.all([loadOrders(), loadInquiries()]);
+      await Promise.all([loadOrders(), loadInquiries(), loadProducts(), loadActivity()]);
     }
     $("#loginForm").addEventListener("submit", async event => {
       event.preventDefault();
@@ -186,6 +281,59 @@
     });
     $("#orderSearch").addEventListener("input", renderOrders);
     $("#inquirySearch").addEventListener("input", renderInquiries);
+    $("#activitySearch").addEventListener("input", renderActivity);
+    $("#productForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      const button = $("#saveProduct");
+      button.disabled = true;
+      $("#productNotice").textContent = "Saving product…";
+      const values = Object.fromEntries(new FormData(event.currentTarget).entries());
+      if (editingProductId) values.id = editingProductId;
+      for (const key of ["price_50ml","price_100ml","stock","rating","discount_pct"]) values[key] = Number(values[key] || 0);
+      try {
+        await api(editingProductId ? `/api/admin/products/${encodeURIComponent(editingProductId)}` : "/api/admin/products", {
+          method: editingProductId ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(values)
+        });
+        await loadProducts();
+        resetProductForm();
+        $("#productNotice").textContent = "Catalogue product saved.";
+      } catch (error) {
+        $("#productNotice").textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+    $("#cancelProductEdit").addEventListener("click", resetProductForm);
+    $("#productRows").addEventListener("click", async event => {
+      const edit = event.target.closest("[data-edit-product]");
+      if (edit) {
+        const product = catalogueProducts.find(item => item.id === edit.dataset.editProduct);
+        if (!product) return;
+        editingProductId = product.id;
+        for (const [key, value] of Object.entries(product)) {
+          const field = $("#productForm").elements.namedItem(key);
+          if (field) field.value = value;
+        }
+        $("#productId").disabled = true;
+        $("#saveProduct").textContent = "Save changes";
+        $("#cancelProductEdit").hidden = false;
+        $("#productForm").scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+      }
+      const remove = event.target.closest("[data-delete-product]");
+      if (!remove) return;
+      remove.disabled = true;
+      try {
+        await api(`/api/admin/products/${encodeURIComponent(remove.dataset.deleteProduct)}`, { method: "DELETE" });
+        await loadProducts();
+        $("#productNotice").textContent = "Catalogue product removed.";
+      } catch (error) {
+        $("#productNotice").textContent = error.message;
+        remove.disabled = false;
+      }
+    });
     $("#orderRows").addEventListener("change", async event => {
       const select = event.target.closest("[data-order-id]");
       if (!select) return;
